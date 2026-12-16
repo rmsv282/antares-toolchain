@@ -41,9 +41,9 @@ jobs:
           make install-gcc install-target-libgcc
           cd ~/b/glibc
           echo "rootsbindir=/usr/sbin" > configparms
-          ~/src/glibc-$GLIBC/configure --prefix=/usr --host=$TGT --build=$(gcc -dumpmachine) --enable-kernel=5.4 --with-headers=$SYSROOT/usr/include --disable-nscd libc_cv_slibdir=/usr/lib
-          make -j$(nproc)
-          make DESTDIR=$SYSROOT install
+          ~/src/glibc-$GLIBC/configure --prefix=/usr --host=$TGT --build=$(gcc -dumpmachine) --enable-kernel=5.4 --with-headers=$SYSROOT/usr/include --disable-nscd --disable-werror libc_cv_slibdir=/usr/lib
+          make -j$(nproc) CXX=
+          make DESTDIR=$SYSROOT CXX= install
           cd ~/b/gcc2
           ~/src/gcc-$GCC/configure --target=$TGT --prefix=$PREFIX --with-sysroot=$SYSROOT --enable-default-pie --enable-default-ssp --disable-nls --disable-multilib --enable-threads=posix --enable-shared --enable-languages=c,c++
           make -j$(nproc)
