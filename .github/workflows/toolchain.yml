@@ -1,0 +1,55 @@
+name: toolchain
+on: workflow_dispatch
+permissions:
+  contents: write
+env:
+  TGT: x86_64-antares-linux-gnu
+  BINUTILS: 2.48
+  GC0C: 16.2.0
+  GLIBC: 2.44
+  LINUX: 7.3.9
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: deps
+        run: sudo apt-get update && sudo apt-get install -y build-essential bison flex texinfo gawk m4 xz-utils patch rsync libgmp-dev libmpfr-dev libmpc-dev
+      - name: sources
+        run: |
+          mkdir -p ~/src && cd ~/src
+          curl -LO https://ftp.gnu.org/gnu/binutils/binutils-$BINUTILS.tar.xz
+          curl -LO https://ftp.gnu.org/gnu/gcc/gcc-$GCC/gcc-$GCC.tar.xz
+          curl -LO https://ftp.gnu.org/gnu/glibc/glibc-$GLIBC.tar.xz
+          curl -LO https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-$LINUX.tar.xz
+          for f in *.tar.xz; do tar -xf $f; done
+      - name: build
+        run: |
+          set -e
+          export PREFIX=$HOME/out/antares-toolchain
+          export SYSROOT=$PREFIX/sysroot
+          export PATH=$PREFIX/bin:$PATH
+          mkdir -p $PREFIX $SYSROOT/usr/include ~/b/{bin,gcc1,glibc,gcc2}
+          cd ~/b/bin
+          ~/src/binutils-$BINUTILS/configure --prefix=$PREFIX --with-sysroot=$SYSROOT --target=$TGT --disable-nls --disable-werror --disable-gprofng
+          make -j$(nproc) && make install-strip
+          cd ~/src/linux-$LINUX
+          make ARCH=x86_64 INSTALL_HDR_PATH=$SYSROOT/usr headers_install
+          cd ~/b/gcc1
+          ~/src/gcc-$GCC/configure --target=$TGT --prefix=$PREFIX --with-sysroot=$SYSROOT --with-newlib --without-headers --with-glibc-version=$GLIBC --enable-default-pie --enable-default-ssp --disable-nls --disable-shared --disable-multilib --disable-threads --disable-libatomic --disable-libgomp --disable-libquadmath --disable-libssp --disable-libvtv --disable-libstdcxx --enable-languages=c
+          make -j$(nproc) all-gcc all-target-libgcc
+          make install-gcc install-target-libgcc
+          cd ~/b/glibc
+          echo "rootsbindir=/usr/sbin" > configparms
+          ~/src/glibc-$GLIBC/configure --prefix=/usr --host=$TGT --build=$(gcc -dumpmachine) --enable-kernel=5.4 --with-headers=$SYSROOT/usr/include --disable-nscd libc_cv_slibdir=/usr/lib
+          make -j$(nproc)
+          make DESTDIR=$SYSROOT install
+          cd ~/b/gcc2
+          ~/src/gcc-$GCC/configure --target=$TGT --prefix=$PREFIX --with-sysroot=$SYSROOT --enable-default-pie --enable-default-ssp --disable-nls --disable-multilib --enable-threads=posix --enable-shared --enable-languages=c,c++
+          make -j$(nproc)
+          make install-strip
+          cd ~/out
+          tar -cJf antares-toolchain.tar.xz antares-toolchain
+      - name: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create toolchain-${{ github.run_number }} ~/out/antares-toolchain.tar.xz --repo ${{ github.repository }} --title "toolchain ${{ github.run_number }}" --notes "x86_64-antares-linux-gnu glibc toolchain"
