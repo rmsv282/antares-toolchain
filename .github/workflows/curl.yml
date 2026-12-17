@@ -1,0 +1,47 @@
+name: curl
+on: workflow_dispatch
+permissions:
+  contents: write
+env:
+  TGT: x86_64-antares-linux-gnu
+  OPENSSL: 3.5.10
+  CURL: 8.24.0
+  GH_TOKEN: ${{ github.token }}
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: toolchain
+        run: |
+          tag=$(gh release list --repo $GITHUB_REPOSITORY --limit 100 --json tagName -q '[.[] | select(.tagName | startswith("toolchain-"))][0].tagName')
+          mkdir -p ~/out && cd ~/out
+          gh release download "$tag" --repo $GITHUB_REPOSITORY -p antares-toolchain.tar.xz
+          tar -xf antares-toolchain.tar.xz
+      - name: sources
+        run: |
+          mkdir -p ~/src && cd ~/src
+          get() { curl -fL --retry 5 --retry-delay 5 --connect-timeout 30 -O "$1"; }
+          get https://github.com/openssl/openssl/releases/download/openssl-$OPENSSL/openssl-$OPENSSL.tar.gz
+          get https://curl.se/download/curl-$CURL.tar.xz
+          get https://curl.se/ca/cacert.pem
+          for f in *.tar.*; do tar -xf $f; done
+      - name: openssl
+        run: |
+          export PATH=$HOME/out/antares-toolchain/bin:$PATH
+          cd ~/src/openssl-$OPENSSL
+          ./Configure linux-x86_64 --cross-compile-prefix=$TGT- --prefix=$HOME/deps --libdir=lib --openssldir=/etc/ssl no-shared no-tests no-module no-dso
+          make -j$(nproc)
+          make install_sw
+      - name: curl
+        run: |
+          export PATH=$HOME/out/antares-toolchain/bin:$PATH
+          export PKG_CONFIG_LIBDIR=$HOME/deps/lib/pkgconfig
+          cd ~/src/curl-$CURL
+          ./configure --host=$TGT --with-openssl=$HOME/deps --disable-shared --enable-static --disable-ldap --without-libpsl --without-zlib --without-brotli --without-zstd --without-libidn2 --without-nghttp2 --with-ca-bundle=/etc/ssl/cert.pem
+          make -j$(nproc) LDFLAGS="-L$HOME/deps/lib -all-static"
+          $TGT-strip src/curl
+          cp src/curl ~/src/cacert.pem ~/
+      - name: test
+        run: ~/curl -sSfI --cacert ~/cacert.pem https://example.com
+      - name: release
+        run: gh release create curl-${{ github.run_number }} ~/curl ~/cacert.pem --repo $GITHUB_REPOSITORY --latest=false --title "curl ${{ github.run_number }}" --notes "static curl for Antares OS"
