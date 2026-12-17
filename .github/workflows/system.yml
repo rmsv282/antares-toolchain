@@ -1,0 +1,102 @@
+name: system
+on: workflow_dispatch
+permissions:
+  contents: write
+env:
+  TGT: x86_64-antares-linux-gnu
+  LINUX: 7.3.9
+  BASH_VER: "5.3"
+  COREUTILS: "9.12"
+  UTILLINUX: 2.42.2
+  GH_TOKEN: ${{ github.token }}
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: deps
+        run: sudo apt-get update && sudo apt-get install -y build-essential bison flex bc cpio libelf-dev libssl-dev xz-utils qemu-system-x86
+      - name: toolchain
+        run: |
+          tag=$(gh release list --repo $GITHUB_REPOSITORY --limit 100 --json tagName -q '[.[] | select(.tagName | startswith("toolchain-"))][0].tagName')
+          mkdir -p ~/out && cd ~/out
+          gh release download "$tag" --repo $GITHUB_REPOSITORY -p antares-toolchain.tar.xz
+          tar -xf antares-toolchain.tar.xz
+      - name: sources
+        run: |
+          mkdir -p ~/src && cd ~/src
+          get() { for u in "$@"; do curl -fL --retry 3 --retry-delay 5 --connect-timeout 30 --speed-limit 100000 --speed-time 30 -o "${u##*/}" "$u" && return 0; done; return 1; }
+          gnu() { get https://mirrors.edge.kernel.org/gnu/$1 https://mirror.csclub.uwaterloo.ca/gnu/$1 https://ftp.fau.de/gnu/$1; }
+          kern() { get https://cdn.kernel.org/pub/linux/$1 https://mirrors.edge.kernel.org/pub/linux/$1; }
+          gnu bash/bash-$BASH_VER.tar.gz
+          gnu coreutils/coreutils-$COREUTILS.tar.xz
+          kern utils/util-linux/v${UTILLINUX%.*}/util-linux-$UTILLINUX.tar.xz
+          kern kernel/v7.x/linux-$LINUX.tar.xz
+          for f in *.tar.*; do tar -xf $f; done
+      - name: kernel
+        run: |
+          export PATH=$HOME/out/antares-toolchain/bin:$PATH
+          cd ~/src/linux-$LINUX
+          make ARCH=x86_64 CROSS_COMPILE=$TGT- defconfig
+          make ARCH=x86_64 CROSS_COMPILE=$TGT- -j$(nproc) bzImage
+      - name: programs
+        run: |
+          set -e
+          export PATH=$HOME/out/antares-toolchain/bin:$PATH
+          R=$HOME/rootfs
+          mkdir -p $R/usr/{bin,sbin,lib} $R/{proc,sys,dev,etc,tmp,root,run}
+          ln -s usr/bin $R/bin
+          ln -s usr/sbin $R/sbin
+          ln -s usr/lib $R/lib
+          ln -s usr/lib $R/lib64
+          ln -s lib $R/usr/lib64
+          build() {
+            cd ~/src/$1; shift
+            ./configure --host=$TGT --build=$(gcc -dumpmachine) --prefix=/usr --bindir=/usr/bin --sbindir=/usr/sbin --libdir=/usr/lib --disable-nls "$@"
+            make -j$(nproc)
+            make DESTDIR=$R install
+          }
+          build bash-$BASH_VER --without-bash-malloc
+          build coreutils-$COREUTILS
+          build util-linux-$UTILLINUX --disable-makeinstall-chown --disable-makeinstall-setuid --disable-liblastlog2 --disable-pylibmount --disable-login --disable-su --disable-runuser --disable-chfn-chsh --without-python --without-ncurses --without-ncursesw --without-tinfo --without-systemd --without-udev
+      - name: image
+        run: |
+          set -e
+          export PATH=$HOME/out/antares-toolchain/bin:$PATH
+          R=$HOME/rootfs
+          S=$HOME/out/antares-toolchain/sysroot
+          cp -a $S/usr/lib/. $R/usr/lib/
+          if [ -d $S/usr/lib64 ]; then cp -a $S/usr/lib64/. $R/usr/lib/; fi
+          cp -a $HOME/out/antares-toolchain/$TGT/lib64/libgcc_s.so* $R/usr/lib/
+          rm -f $R/usr/lib/ld-linux-x86-64.so.2
+          cp -L "$(find $S -name ld-linux-x86-64.so.2 | head -1)" $R/usr/lib/ld-linux-x86-64.so.2
+          find $R -name '*.a' -delete
+          rm -rf $R/usr/include $R/usr/share/{man,doc,info}
+          ln -sf bash $R/usr/bin/sh
+          cat > $R/init <<'INIT'
+          #!/usr/bin/bash
+          export PATH=/usr/bin:/usr/sbin HOME=/root TERM=linux
+          mount -t proc proc /proc
+          mount -t sysfs sys /sys
+          mount -t devtmpfs dev /dev
+          ls / > /dev/null && echo ANTARES-OK
+          cd /root
+          while true; do
+            setsid -w -c bash -i <>/dev/ttyS0 >&0 2>&0
+            sleep 1
+          done
+          INIT
+          chmod +x $R/init
+          mkdir -p ~/image
+          cp ~/src/linux-$LINUX/arch/x86/boot/bzImage ~/image/vmlinuz
+          (cd $R && find . | cpio -o -H newc -R root:root | gzip) > ~/image/initramfs.cpio.gz
+      - name: boot test
+        run: |
+          cd ~/image
+          timeout 300 qemu-system-x86_64 -m 2G -kernel vmlinuz -initrd initramfs.cpio.gz -append "console=ttyS0 panic=1" -display none -monitor none -serial file:boot.log -no-reboot &
+          pid=$!
+          for i in $(seq 280); do grep -q ANTARES-OK boot.log 2>/dev/null && break; sleep 1; done
+          kill $pid 2>/dev/null || true
+          tail -40 boot.log
+          grep -q ANTARES-OK boot.log
+      - name: release
+        run: gh release create image-${{ github.run_number }} ~/image/vmlinuz ~/image/initramfs.cpio.gz --repo $GITHUB_REPOSITORY --latest=false --title "image ${{ github.run_number }}" --notes "Antares OS boot image"
