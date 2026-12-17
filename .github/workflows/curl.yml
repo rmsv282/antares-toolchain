@@ -38,7 +38,7 @@ jobs:
           export PKG_CONFIG_LIBDIR=$HOME/deps/lib/pkgconfig
           cd ~/src/curl-$CURL
           ./configure --host=$TGT --with-openssl=$HOME/deps --disable-shared --enable-static --disable-ldap --without-libpsl --without-zlib --without-brotli --without-zstd --without-libidn2 --without-nghttp2 --with-ca-bundle=/etc/ssl/cert.pem
-          make -j$(nproc) LDFLAGS=-all-static
+          make -j$(nproc) LDFLAGS="-L$HOME/deps/lib -all-static"
           $TGT-strip src/curl
           cp src/curl ~/src/cacert.pem ~/
       - name: test
