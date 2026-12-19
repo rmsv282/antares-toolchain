@@ -108,7 +108,6 @@ jobs:
           cd ~/src/util-linux-2.42.2
           ./configure --host=$TGT --build=$(gcc -dumpmachine) --prefix=/usr --bindir=/usr/bin --sbindir=/usr/sbin --libdir=/usr/lib --disable-nls --disable-makeinstall-chown --disable-makeinstall-setuid --disable-liblastlog2 --disable-pylibmount --disable-login --disable-su --disable-runuser --disable-chfn-chsh --without-python --without-systemd --without-udev --with-ncursesw --without-tinfo --disable-relink || { echo "== config.log =="; tail -60 config.log; grep -n -B3 -A12 "ncurses" config.log | tail -80; exit 1; }
           make -j$(nproc) || { echo "== make failed, rerunning single job =="; make -j1 2>&1 | tail -40; exit 1; }
-          find . -name '*.la' -exec sed -i '/^relink_command=/d' {} +
           make DESTDIR=$R install || { echo "== install failed, details =="; make DESTDIR=$R install 2>&1 | grep -B10 -i -E "relink|cannot find|error" | head -60; exit 1; }
           find $R/usr -name '*.la' -delete
       - name: grub
