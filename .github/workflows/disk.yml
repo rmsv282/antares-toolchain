@@ -103,7 +103,7 @@ jobs:
           echo "== ncurses files =="
           find $S $R -name 'ncurses.h' -o -name 'term.h' -o -name 'libncursesw.so*' | sort
           cd ~/src/util-linux-2.42.2
-          ./configure --host=$TGT --build=$(gcc -dumpmachine) --prefix=/usr --bindir=/usr/bin --sbindir=/usr/sbin --libdir=/usr/lib --disable-nls --disable-makeinstall-chown --disable-makeinstall-setuid --disable-liblastlog2 --disable-pylibmount --disable-login --disable-su --disable-runuser --disable-chfn-chsh --without-python --without-systemd --without-udev --with-ncursesw --without-tinfo --enable-cfdisk CPPFLAGS="-I$R/usr/include -I$R/usr/include/ncursesw" LDFLAGS="-L$R/usr/lib" NCURSESW_CFLAGS="-I$R/usr/include -I$R/usr/include/ncursesw" NCURSESW_LIBS="-L$R/usr/lib -lncursesw" || { echo "== config.log =="; grep -n -B3 -A12 "ncurses.h" config.log | tail -80; exit 1; }
+          ./configure --host=$TGT --build=$(gcc -dumpmachine) --prefix=/usr --bindir=/usr/bin --sbindir=/usr/sbin --libdir=/usr/lib --disable-nls --disable-makeinstall-chown --disable-makeinstall-setuid --disable-liblastlog2 --disable-pylibmount --disable-login --disable-su --disable-runuser --disable-chfn-chsh --without-python --without-systemd --without-udev --with-ncursesw --without-tinfo || { echo "== config.log =="; tail -60 config.log; grep -n -B3 -A12 "ncurses" config.log | tail -80; exit 1; }
           make -j$(nproc)
           make DESTDIR=$R install
           find $R/usr -name '*.la' -delete
